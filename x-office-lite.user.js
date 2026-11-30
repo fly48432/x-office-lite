@@ -421,6 +421,23 @@
 
     document.head.appendChild(style);
 
+    // 使用透明图标，避免浏览器回退到站点默认图标。
+    const blankTabIcon = document.createElement('link');
+    blankTabIcon.rel = 'icon';
+    blankTabIcon.href =
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=';
+
+    function hideTabIcon() {
+        for (const icon of queryAll('link[rel~="icon" i]', document.head)) {
+            if (icon !== blankTabIcon) icon.remove();
+        }
+
+        if (!blankTabIcon.isConnected) document.head.appendChild(blankTabIcon);
+    }
+
+    hideTabIcon();
+    new MutationObserver(hideTabIcon).observe(document.head, { childList: true });
+
     // 顶部快捷导航
 
     const topNavigation = document.createElement('nav');
