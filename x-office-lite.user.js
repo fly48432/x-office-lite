@@ -25,7 +25,6 @@
 
     const TIMING_MS = {
         toastDuration: 1500,
-        followingClickCooldown: 2000,
         expansionSettleTime: 800,
         nativeTranslationCooldown: 1200,
         scanDelay: 200,
@@ -146,6 +145,26 @@
         #xol-top-nav a:hover,
         #xol-top-nav a:focus-visible {
             background: #8882;
+        }
+
+        #xol-top-nav a[href="/notifications"] {
+            white-space: nowrap;
+        }
+
+        .xol-notification-count:not([hidden]) {
+            display: inline-block;
+            margin-inline-start: 4px;
+            padding: 1px 5px;
+            border-radius: 999px;
+            background: #8883;
+            font-size: 11px;
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+        }
+
+        /* 给新帖提示补上快捷导航的高度，保留 X 原本的 transform 动画。 */
+        html.xol-sidebar #xol-top-nav ~ div:has(> div > [role="status"] [data-testid="pillLabel"]) {
+            translate: 0 var(--xol-top-nav-height, 0px);
         }
 
         /* 隐藏头像 */
@@ -446,9 +465,32 @@
     topNavigation.innerHTML = `
         <a href="/home">首页</a>
         <a href="/explore">搜索</a>
-        <a href="/notifications">通知</a>
+        <a href="/notifications" aria-label="通知">通知<span class="xol-notification-count" aria-hidden="true" hidden></span></a>
         <a href="/i/bookmarks">书签</a>
     `;
+
+    const notificationsLink = query('a[href="/notifications"]', topNavigation);
+    const notificationCount = query('.xol-notification-count', notificationsLink);
+    let nativeNotificationsLink = null;
+
+    function updateNotificationCount() {
+        const badge = nativeNotificationsLink?.querySelector('svg + div[aria-label], [aria-live], span[aria-label]');
+        const count = badge?.textContent.trim().match(/^\d+\+?$/)?.[0]
+            ?? badge?.getAttribute('aria-label')?.match(/\d+\+?/)?.[0]
+            ?? nativeNotificationsLink?.getAttribute('aria-label')?.match(/\d+\+?/)?.[0];
+        const text = Number.parseInt(count, 10) > 0 ? count : '';
+        if (notificationCount.textContent === text) return;
+
+        notificationCount.textContent = text;
+        notificationCount.hidden = !text;
+        notificationsLink.setAttribute('aria-label', text ? `通知，${text} 条未读通知` : '通知');
+    }
+
+    const notificationObserver = new MutationObserver(updateNotificationCount);
+
+    new ResizeObserver(([entry]) => {
+        pageRoot.style.setProperty('--xol-top-nav-height', `${entry.borderBoxSize[0].blockSize}px`);
+    }).observe(topNavigation, { box: 'border-box' });
 
     function mountTopNavigation() {
         const column = query(`main ${PRIMARY_COLUMN_SELECTOR}`);
@@ -461,6 +503,22 @@
         if (host.firstElementChild !== topNavigation) {
             host.prepend(topNavigation);
         }
+
+        const nativeLink = query('[data-testid="AppTabBar_Notifications_Link"]');
+        if (nativeLink === nativeNotificationsLink) return;
+
+        notificationObserver.disconnect();
+        nativeNotificationsLink = nativeLink;
+        if (nativeLink) {
+            notificationObserver.observe(nativeLink, {
+                attributes: true,
+                attributeFilter: ['aria-label'],
+                characterData: true,
+                childList: true,
+                subtree: true,
+            });
+        }
+        updateNotificationCount();
     }
 
     // 设置面板
@@ -478,7 +536,7 @@
         ['recommend', '隐藏推荐模块'],
         ['translate', '自动双语翻译', 'T', '自动翻译'],
         ['expand', '自动展开长推文', 'E', '自动展开'],
-        ['following', '优先显示关注时间线'],
+        ['following', '首页先看关注'],
     ];
 
     const settingsButton = document.createElement('button');
@@ -826,25 +884,19 @@
         }
     }
 
-    let lastFollowingClickAt = 0;
+    let homeTimelineInitialized = false;
 
     function preferFollowing() {
-        if (
-            !config.following ||
-            location.pathname !== '/home' ||
-            Date.now() - lastFollowingClickAt < TIMING_MS.followingClickCooldown
-        ) {
-            return;
-        }
+        if (homeTimelineInitialized || location.pathname !== '/home') return;
 
-        const tabs = queryAll('main [role="tab"]');
-
-        const following = tabs.find((tab) =>
+        const following = queryAll('main [role="tab"]').find((tab) =>
             /^(Following|关注|正在关注|已关注|追蹤中)$/i.test(tab.textContent.trim())
         );
+        const selected = following?.getAttribute('aria-selected');
+        if (selected !== 'true' && selected !== 'false') return;
 
-        if (following && following.getAttribute('aria-selected') === 'false') {
-            lastFollowingClickAt = Date.now();
+        homeTimelineInitialized = true;
+        if (config.following && selected === 'false') {
             following.click();
         }
     }
