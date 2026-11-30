@@ -2,7 +2,7 @@
 // @name         X Office Lite - 办公极简模式
 // @namespace    x-office-lite
 // @version      1.2.0
-// @description  X极简阅读、媒体折叠、自动翻译、广告和黄推过滤及快捷键
+// @description  上班摸鱼刷 X，用极简模式低调看推文。支持媒体折叠、自动翻译、广告过滤和快捷键，可选过滤成人引流帖。
 // @match        https://x.com/*
 // @match        https://twitter.com/*
 // @grant        none
