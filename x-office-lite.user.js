@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Office Lite - 办公极简模式
 // @namespace    x-office-lite
-// @version      1.2.0
+// @version      1.2.1
 // @description  上班摸鱼刷 X，用极简模式低调看推文。支持媒体折叠、自动翻译、广告过滤和快捷键，可选过滤成人引流帖。
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -16,7 +16,7 @@
 
     // 配置、限值与 DOM 查询
 
-    const SCRIPT_VERSION = '1.2.0';
+    const SCRIPT_VERSION = '1.2.1';
     const CONFIG_STORAGE_KEY = 'x-office-lite-config-v1';
 
     const READING_WIDTH_PX = { min: 500, max: 1200, step: 50, default: 800 };
@@ -1108,12 +1108,63 @@
     const NATIVE_TRANSLATE_TEXT =
         /^(Translate post|Translate Tweet|Show translation|翻译帖子|翻译推文|翻译贴文|显示翻译|查看翻译|翻譯貼文|顯示翻譯)$/i;
 
+    const SHOW_ORIGINAL_TEXT = /^(Show original|显示原文|顯示原文|查看原文)$/i;
+
     let lastNativeTranslationClickAt = 0;
+
+    // 用户手动切回原文的帖子不再自动翻译。
+    // 按推文 ID 记录，X 重建帖子节点或进入详情页后仍然有效。
+    const originalPreferredPostIds = new Set();
+    const originalPreferredArticles = new WeakSet();
+
+    function getPostId(article) {
+        const href = query('a[href*="/status/"] time', article)?.closest('a')?.getAttribute('href');
+
+        return href?.match(/\/status\/(\d+)/)?.[1] || null;
+    }
+
+    function prefersOriginal(article) {
+        const id = getPostId(article);
+
+        return id ? originalPreferredPostIds.has(id) : originalPreferredArticles.has(article);
+    }
+
+    document.addEventListener(
+        'click',
+        (event) => {
+            // 只处理用户的真实点击，忽略脚本自身触发的点击。
+            if (!event.isTrusted || !(event.target instanceof Element)) return;
+
+            const button = event.target.closest('button, [role="button"]');
+
+            if (!button) return;
+
+            const text = button.textContent.trim();
+            const label = button.getAttribute('aria-label') || '';
+
+            if (!SHOW_ORIGINAL_TEXT.test(text) && !SHOW_ORIGINAL_TEXT.test(label)) return;
+
+            const article = button.closest(POST_SELECTOR);
+
+            if (!article) return;
+
+            const id = getPostId(article);
+
+            if (id) {
+                originalPreferredPostIds.add(id);
+            } else {
+                originalPreferredArticles.add(article);
+            }
+        },
+        true
+    );
 
     function processNativeTranslation(article, original) {
         if (Date.now() - lastNativeTranslationClickAt < TIMING_MS.nativeTranslationCooldown) {
             return;
         }
+
+        if (prefersOriginal(article)) return;
 
         if (nativeTranslationTextByArticle.get(article) === original) {
             return;
