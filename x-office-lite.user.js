@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Office Lite - 办公极简模式
 // @namespace    x-office-lite
-// @version      1.2.1
+// @version      1.2.2
 // @description  上班摸鱼刷 X，用极简模式低调看推文。支持媒体折叠、自动翻译、广告过滤和快捷键，可选过滤成人引流帖。
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -16,7 +16,7 @@
 
     // 配置、限值与 DOM 查询
 
-    const SCRIPT_VERSION = '1.2.1';
+    const SCRIPT_VERSION = '1.2.2';
     const CONFIG_STORAGE_KEY = 'x-office-lite-config-v1';
 
     const READING_WIDTH_PX = { min: 500, max: 1200, step: 50, default: 800 };
@@ -29,6 +29,7 @@
         nativeTranslationCooldown: 1200,
         scanDelay: 200,
         fallbackScanInterval: 1500,
+        readingPositionHold: 1500,
     };
 
     const DEFAULT_CONFIG = {
@@ -521,6 +522,113 @@
         updateNotificationCount();
     }
 
+    // 站内跳转，避免整页刷新。
+    // 优先点击隐藏侧栏里的原生链接，保留 X 自己的行为。
+    // 找不到时（如书签收在「更多」菜单里）交给 X 的路由处理。
+    topNavigation.addEventListener('click', (event) => {
+        const link = event.target.closest('a[href]');
+
+        if (
+            !link ||
+            event.button !== 0 ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.shiftKey ||
+            event.altKey
+        ) {
+            return;
+        }
+
+        event.preventDefault();
+
+        const path = link.getAttribute('href');
+        const nativeLink = query(`header[role="banner"] nav a[href="${path}"]`);
+
+        if (nativeLink) {
+            nativeLink.click();
+            return;
+        }
+
+        history.pushState({}, '', path);
+        window.dispatchEvent(new PopStateEvent('popstate', { state: {} }));
+    });
+
+    // 切换设置时保持阅读位置
+    // 隐藏互动区、调宽度等会让已加载的帖子同时改变高度，
+    // X 时间线对多条帖子的滚动补偿会累加，页面越往下跳得越多。
+    // 改设置前记下屏幕顶部的帖子，之后每次滚动都把它拉回原位；
+    // 用户自己滚动或操作时立即放手。
+
+    const TIMELINE_CELL_SELECTOR = '[data-testid="cellInnerDiv"]';
+    const USER_SCROLL_EVENTS = ['wheel', 'touchstart', 'keydown', 'mousedown'];
+    let readingAnchor = null;
+    let readingAnchorTimer;
+
+    function getCellPostLink(cell) {
+        return query('a[href*="/status/"] time', cell)?.closest('a')?.getAttribute('href');
+    }
+
+    function findReadingAnchor() {
+        const column = query(`main ${PRIMARY_COLUMN_SELECTOR}`);
+        if (!column) return null;
+
+        // 吸顶栏（含顶部快捷导航）下方第一条可见的帖子。
+        const header = query(':scope > div:first-of-type > :first-child', column);
+        const top = header && getComputedStyle(header).position === 'sticky'
+            ? header.getBoundingClientRect().bottom
+            : 0;
+
+        return queryAll(TIMELINE_CELL_SELECTOR, column)
+            .find((cell) => cell.getBoundingClientRect().bottom > top + 1) ?? null;
+    }
+
+    function restoreReadingPosition() {
+        if (!readingAnchor) return;
+
+        const { cell, link, top } = readingAnchor;
+        const current = cell.isConnected
+            ? cell
+            : link && queryAll(TIMELINE_CELL_SELECTOR).find((item) => getCellPostLink(item) === link);
+        if (!current) return;
+
+        const offset = current.getBoundingClientRect().top - top;
+        if (Math.abs(offset) >= 1) {
+            window.scrollBy(0, offset);
+        }
+    }
+
+    function releaseReadingPosition() {
+        if (!readingAnchor) return;
+
+        readingAnchor = null;
+        clearTimeout(readingAnchorTimer);
+        window.removeEventListener('scroll', restoreReadingPosition);
+        USER_SCROLL_EVENTS.forEach((type) => {
+            window.removeEventListener(type, releaseReadingPosition, true);
+        });
+    }
+
+    // 须在改动样式前调用。连续调用（如拖动宽度滑块）沿用最初的锚点，只顺延放手时间。
+    function keepReadingPosition() {
+        if (!readingAnchor) {
+            const cell = findReadingAnchor();
+            if (!cell) return;
+
+            readingAnchor = {
+                cell,
+                link: getCellPostLink(cell),
+                top: cell.getBoundingClientRect().top,
+            };
+            window.addEventListener('scroll', restoreReadingPosition, { passive: true });
+            USER_SCROLL_EVENTS.forEach((type) => {
+                window.addEventListener(type, releaseReadingPosition, true);
+            });
+        }
+
+        clearTimeout(readingAnchorTimer);
+        readingAnchorTimer = setTimeout(releaseReadingPosition, TIMING_MS.readingPositionHold);
+    }
+
     // 设置面板
 
     const PANEL_SHORTCUT = 'S';
@@ -632,7 +740,11 @@
 
     settingsButton.addEventListener('click', togglePanel);
 
-    function applyConfig() {
+    function applyConfig({ keepPosition = true } = {}) {
+        if (keepPosition) {
+            keepReadingPosition();
+        }
+
         for (const key of [
             'sidebar',
             'avatar',
@@ -1375,7 +1487,8 @@
 
     // 初始化
 
-    applyConfig();
+    // 启动时不锁位置，以免干扰浏览器或 X 自己恢复滚动位置。
+    applyConfig({ keepPosition: false });
     initTranslator();
     scheduleScan();
 
